@@ -10,12 +10,19 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: cp .env.example .env && docker compose up -d --build
-      - name: Test login
+      - name: Test correct login
         run: |
           curl --fail --retry 20 --retry-delay 3 --retry-all-errors \
             -H 'Content-Type: application/json' \
             -d '{"username":"admin","password":"change-me-123"}' \
             http://localhost:8080/api/login
+      - name: Test wrong password
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' \
+            -H 'Content-Type: application/json' \
+            -d '{"username":"admin","password":"wrong"}' \
+            http://localhost:8080/api/login)
+          test "$code" = "401"
   deploy:
     needs: test
     if: github.ref == 'refs/heads/main' && vars.AWS_ROLE_ARN != ''
@@ -34,7 +41,8 @@ jobs:
       - name: Build and push
         run: |
           for s in frontend backend; do
-            docker build -t ${{ steps.ecr.outputs.registry }}/mern-$s:latest ./$s
-            docker push ${{ steps.ecr.outputs.registry }}/mern-$s:latest
+            IMAGE=${{ steps.ecr.outputs.registry }}/mern-$s
+            docker build -t $IMAGE:latest -t $IMAGE:${{ github.sha }} ./$s
+            docker push --all-tags $IMAGE
           done
       - run: aws ecs update-service --cluster mern --service mern --force-new-deployment
